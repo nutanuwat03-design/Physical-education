@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบส่งงานครูอนุวัฒน์ ทองพรหม — โรงเรียนมัธยมวชิราลงกรณวราราม</title>
+  <link rel="icon" type="image/png" href="assets/school-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo">
+          <img src="assets/school-logo.png" alt="ตราโรงเรียนมัธยมวชิราลงกรณวราราม" />
+        </div>
+        <div>
+          <div class="brand-title">ระบบส่งงานครูอนุวัฒน์ ทองพรหม</div>
+          <div class="brand-sub" id="schoolHeaderSub">กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา • โรงเรียนมัธยมวชิราลงกรณวราราม (ม.1–ม.6)</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="sync-pill" id="syncStatusPill" title="สถานะการจัดเก็บข้อมูล">
+          <span class="sync-dot"></span>
+          <span id="syncStatusText">บันทึกในเครื่อง (Local)</span>
+        </span>
+        <button class="btn btn-secondary btn-sm" id="btnOpenCurriculumOverview" type="button" title="ดูโครงสร้างรายวิชาแยก ม.ต้น และ ม.ปลาย">📋 รายวิชา ม.ต้น / ม.ปลาย</button>
+        <div class="mode-switch">
+          <button class="mode-btn active" id="btnModeStudent" type="button">🎓 สำหรับนักเรียน</button>
+          <button class="mode-btn" id="btnModeTeacher" type="button">👩‍🏫 สำหรับคุณครู</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== STUDENT PORTAL ==================== -->
+    <section id="studentView">
+      <!-- Closed Hours Card (22:00 - 06:00) -->
+      <div class="card login-hero hidden" id="studentClosedCard">
+        <img class="hero-school-logo" src="assets/school-logo.png" alt="ตราโรงเรียนมัธยมวชิราลงกรณวราราม" />
+        <div class="hero-badge" style="background:var(--danger-light); color:var(--danger);">🌙 นอกเวลาให้บริการ</div>
+        <h1>ปิดระบบดูคะแนนชั่วคราว</h1>
+        <p>
+          ระบบเปิดให้นักเรียนเข้าดูคะแนนและตรวจสอบงานค้างส่งเฉพาะช่วงเวลา <strong>06:00 – 22:00 น.</strong> เท่านั้น
+          <br />กรุณากลับมาเข้าใช้งานใหม่อีกครั้งในเวลาทำการ
+        </p>
+        <div class="info-block" style="max-width:420px; margin:16px auto 0; text-align:center;">
+          <div>เวลาปัจจุบัน: <strong id="closedCurrentTime">-</strong></div>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-top:4px;">เวลาส่งงานออนไลน์: 08:00 – 20:00 น.</div>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-top:6px;">📞 ติดต่อครูอนุวัฒน์ ทองพรหม: <strong>0951439545</strong> | 💬 LINE: <strong>N_anw_tp</strong></div>
+        </div>
+      </div>
+
+      <!-- Login Card -->
+      <div class="card login-hero" id="studentLoginCard">
+        <img class="hero-school-logo" src="assets/school-logo.png" alt="ตราโรงเรียนมัธยมวชิราลงกรณวราราม" />
+        <h1>ตรวจสอบคะแนน &amp; งานค้างส่ง</h1>
+        <p>กรอก <strong>รหัสนักเรียน</strong> และ <strong>รหัสผ่าน</strong> เพื่อดูคะแนนเก็บ คะแนนรวม งานที่ขาดส่ง และส่งงานออนไลน์ตามบทที่เรียน</p>
+
+        <form id="studentLoginForm" style="display:flex; flex-direction:column; gap:10px; max-width:380px; margin:0 auto 12px;">
+          <input
+            type="text"
+            class="input"
+            id="studentIdInput"
+            placeholder="รหัสนักเรียน (Username)"
+            autocomplete="username"
+            inputmode="numeric"
+            style="text-align:center; font-weight:600;"
+            required
+          />
+          <input
+            type="password"
+            class="input"
+            id="studentPasswordInput"
+            placeholder="รหัสผ่าน (Password)"
+            autocomplete="current-password"
+            style="text-align:center;"
+            required
+          />
+          <button class="btn btn-primary" type="submit">🔐 เข้าสู่ระบบดูคะแนน</button>
+        </form>
+        <div class="error-msg hidden" id="studentLoginError"></div>
+
+        <div class="sample-ids" style="font-size:12.5px;">
+          <div>⏰ <strong>เวลาเปิดเข้าดูคะแนน:</strong> 06:00 – 22:00 น. &nbsp;|&nbsp; 📤 <strong>เวลาส่งงานออนไลน์:</strong> 08:00 – 20:00 น.</div>
+          <div style="margin-top:4px;">หากลืมรหัสผ่าน กรุณาติดต่อ <strong>ครูอนุวัฒน์ ทองพรหม</strong> • 📞 โทร. <a href="tel:0951439545" style="color:var(--primary); font-weight:600; text-decoration:none;">0951439545</a> • 💬 LINE ID: <strong>N_anw_tp</strong></div>
+        </div>
+      </div>
+
+      <!-- Student Dashboard -->
+      <div id="studentDashboard" class="hidden">
+        <div class="card student-banner">
+          <div class="student-meta">
+            <h2 id="stuNameDisplay">-</h2>
+            <div class="student-tags">
+              <span class="student-tag" id="stuIdBadge">รหัส: -</span>
+              <span class="student-tag" id="stuLevelBadge">ระดับ: -</span>
+              <span class="student-tag" id="stuRoomBadge">ชั้น: -</span>
+              <span class="student-tag" id="stuNoBadge">เลขที่: -</span>
+              <span class="student-tag" id="stuTeacherBadge">ครูประจำชั้น: -</span>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" id="btnStudentChangePass" type="button">🔑 เปลี่ยนรหัสผ่าน</button>
+            <button class="btn btn-secondary btn-sm" id="btnRefreshStudent" type="button">🔄 รีเฟรชข้อมูล</button>
+            <button class="btn btn-secondary btn-sm" id="btnSwitchStudent" type="button">🚪 ออกจากระบบ</button>
+          </div>
+        </div>
+
+        <div class="info-block hidden" id="submissionWindowBanner" style="background:var(--warning-light); border-color:#fcd34d; color:#92400e; margin-bottom:16px;">
+          🚫 <strong>ขณะนี้ปิดรับส่งงานออนไลน์ (ช่วงเวลา 20:00 – 08:00 น.)</strong> — นักเรียนยังสามารถดูคะแนนและอ่านบทเรียนได้จนถึง 22:00 น. และกลับมาส่งงานได้ตั้งแต่เวลา 08:00 – 20:00 น.
+        </div>
+
+        <!-- Dynamic Subject Switcher (แยกตามระดับชั้น ม.ต้น / ม.ปลาย) -->
+        <div id="studentSubjectsContainer" class="subject-groups-wrap"></div>
+
+        <!-- KPI Summary -->
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-label">คะแนนเก็บระหว่างเรียน (6 ช่อง)</div>
+            <div class="kpi-value" id="kpiCoursework">0 / 60</div>
+            <div class="kpi-sub">ช่อง 1, 2, 3, 5, 6, 7 (ช่องละ 10 คะแนน)</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">คะแนนกลางภาค + ปลายภาค (2 ช่อง)</div>
+            <div class="kpi-value" id="kpiExam">0 / 40</div>
+            <div class="kpi-sub">กลางภาค (20) + ปลายภาค (20)</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">รวมคะแนนทั้งหมด</div>
+            <div class="kpi-value" id="kpiTotal">0 / 100</div>
+            <div class="kpi-sub" id="kpiGrade">เกรดเบื้องต้น: -</div>
+            <div class="progress-bar"><div class="progress-fill" id="kpiProgressFill" style="width:0%"></div></div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">สรุปงานที่ขาดส่ง</div>
+            <div class="kpi-value" id="kpiMissingCount">0 งาน</div>
+            <div class="kpi-sub" id="kpiSubmittedPending">รอตรวจ 0 งาน</div>
+          </div>
+        </div>
+
+        <!-- Missing Assignments Alert -->
+        <div class="card missing-box" id="missingBox">
+          <div class="section-header" style="margin-bottom:6px;">
+            <h3 class="section-title" id="missingBoxTitle">⚠️ งานที่ขาดส่ง / ยังไม่ส่ง</h3>
+            <span class="badge badge-danger" id="missingBoxBadge">0 รายการ</span>
+          </div>
+          <div id="missingBoxDesc" style="font-size:13.5px; color:var(--text-muted);"></div>
+          <div class="missing-list" id="missingList"></div>
+        </div>
+
+        <!-- Detailed 8-Slot Score Table -->
+        <div class="card" style="margin-bottom:20px;">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title">📊 ตารางคะแนนรายช่อง (รวม 100 คะแนน)</h3>
+              <div style="font-size:12.5px; color:var(--text-muted);">แบ่งเป็น 10 - 10 - 10 - 20 - 10 - 10 - 10 - 20 คะแนน • คลิกปุ่มเพื่อดูบทเรียนหรือส่งงาน</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ช่องที่</th>
+                  <th>บทที่เรียน / รายการ</th>
+                  <th class="text-center">คะแนนเต็ม</th>
+                  <th class="text-center">คะแนนที่ได้</th>
+                  <th class="text-center">สถานะงาน</th>
+                  <th>หมายเหตุจากครู</th>
+                  <th class="text-center">ดูบทเรียน / ส่งงาน</th>
+                </tr>
+              </thead>
+              <tbody id="studentScoreTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Chapter Online Submission Grid -->
+        <div class="card">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title">📂 ช่องทางการส่งงานออนไลน์ตามบทที่เรียน</h3>
+              <div style="font-size:12.5px; color:var(--text-muted);">กดเข้าไปที่แต่ละบท เพื่ออ่านคำชี้แจงบทเรียนและส่งงานออนไลน์ได้เลย</div>
+            </div>
+          </div>
+          <div class="chapters-grid" id="studentChaptersGrid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TEACHER PORTAL ==================== -->
+    <section id="teacherView" class="hidden">
+      <!-- Teacher PIN Lock -->
+      <div class="card teacher-lock" id="teacherLockCard">
+        <img class="hero-school-logo" src="assets/school-logo.png" alt="ตราโรงเรียนมัธยมวชิราลงกรณวราราม" />
+        <div class="hero-badge">🔐 พื้นที่สำหรับคุณครูผู้สอน</div>
+        <h2 style="margin:0 0 8px;">เข้าสู่ระบบจัดการคะแนน</h2>
+        <p style="font-size:13.5px; color:var(--text-muted); margin:0 0 18px;">
+          กรุณากรอกรหัสผ่านคุณครูเพื่อเข้าสู่ระบบจัดการคะแนน
+        </p>
+        <form id="teacherPinForm" style="display:flex; flex-direction:column; gap:10px;">
+          <input type="password" class="input" id="teacherPinInput" placeholder="กรอกรหัสผ่านคุณครู" autocomplete="off" style="text-align:center;" required />
+          <button class="btn btn-primary" type="submit">เข้าสู่โหมดคุณครู</button>
+        </form>
+        <div class="error-msg hidden" id="teacherPinError"></div>
+      </div>
+
+      <!-- Teacher Workspace -->
+      <div id="teacherWorkspace" class="hidden">
+        <div class="card" style="margin-bottom:18px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+          <div>
+            <h2 style="margin:0; font-size:19px;">👩‍🏫 ระบบจัดการคะแนนและตรวจงานออนไลน์ (ม.1–ม.6)</h2>
+            <div style="font-size:12.5px; color:var(--text-muted);">ข้อมูลนักเรียนทั้งหมด 858 คน จาก 30 ห้องเรียน • บันทึกอัตโนมัติทุกการแก้ไข</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" id="btnLoadDemoData" type="button">✨ เติมคะแนนตัวอย่าง (ทดสอบ)</button>
+            <button class="btn btn-secondary btn-sm" id="btnTeacherLogout" type="button">🔒 ออกจากโหมดคุณครู</button>
+          </div>
+        </div>
+
+        <div class="teacher-nav">
+          <button class="teacher-tab active" data-ttab="gradebook" type="button">📝 กรอกคะแนน &amp; เช็กงานขาดรายห้อง</button>
+          <button class="teacher-tab" data-ttab="submissions" type="button">📥 ตรวจงานที่นักเรียนส่ง <span class="badge badge-warning" id="pendingSubCountBadge">0</span></button>
+          <button class="teacher-tab" data-ttab="curriculum" type="button">📚 จัดการบทเรียน &amp; ลิงก์ส่งงาน</button>
+          <button class="teacher-tab" data-ttab="sync" type="button">🗄️ ส่งออก Excel / ฐานข้อมูล Supabase</button>
+        </div>
+
+        <!-- Tab 1: Gradebook -->
+        <div class="card" id="ttabGradebook">
+          <div class="filters-bar">
+            <div class="filter-group">
+              <label>ระดับชั้น (ม.ต้น / ม.ปลาย)</label>
+              <select class="select" id="gbGrade"></select>
+            </div>
+            <div class="filter-group">
+              <label>ห้องเรียน</label>
+              <select class="select" id="gbRoom"></select>
+            </div>
+            <div class="filter-group" style="min-width:220px;">
+              <label>รายวิชา (รหัสวิชาตามหลักสูตร)</label>
+              <select class="select" id="gbSubject"></select>
+            </div>
+            <div class="filter-group" style="flex:1; min-width:180px;">
+              <label>ค้นหานักเรียน (รหัส / ชื่อ)</label>
+              <input type="text" class="input" id="gbSearch" placeholder="พิมพ์รหัส หรือ ชื่อ-สกุล..." />
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" id="btnMarkEmptyMissing" type="button" title="สลับช่องที่ยังว่างให้เป็นขาดส่งหรือล้างสถานะ">🚩 จัดการช่องขาดส่ง</button>
+              <button class="btn btn-success btn-sm" id="btnExportRoomCsv" type="button">⬇ ดาวน์โหลด CSV ห้องนี้</button>
+            </div>
+          </div>
+
+          <div class="info-block" id="gbRoomMeta" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="text-center">ที่</th>
+                  <th>รหัส</th>
+                  <th style="min-width:170px;">ชื่อ - สกุล</th>
+                  <th class="text-center">ช.1<br><small>(10)</small></th>
+                  <th class="text-center">ช.2<br><small>(10)</small></th>
+                  <th class="text-center">ช.3<br><small>(10)</small></th>
+                  <th class="text-center" style="background:#fef3c7;">กลาง<br><small>(20)</small></th>
+                  <th class="text-center">ช.5<br><small>(10)</small></th>
+                  <th class="text-center">ช.6<br><small>(10)</small></th>
+                  <th class="text-center">ช.7<br><small>(10)</small></th>
+                  <th class="text-center" style="background:#fef3c7;">ปลาย<br><small>(20)</small></th>
+                  <th class="text-center">เก็บ<br><small>(60)</small></th>
+                  <th class="text-center">รวม<br><small>(100)</small></th>
+                  <th class="text-center">เกรด</th>
+                  <th class="text-center">ขาดงาน</th>
+                </tr>
+              </thead>
+              <tbody id="gbTbody"></tbody>
+            </table>
+          </div>
+          <div style="margin-top:10px; font-size:12px; color:var(--text-muted);">
+            💡 <strong>ทิปการกรอกคะแนน:</strong> พิมพ์คะแนนได้เลย ระบบบันทึกทันที • กดปุ่มเล็กใต้ช่องคะแนนเพื่อสลับสถานะ <code>ขาดส่ง</code> / <code>ปกติ</code> • คลิกที่ชื่อนักเรียนเพื่อดูหน้ามุมมองนักเรียน
+          </div>
+        </div>
+
+        <!-- Tab 2: Submissions Inbox -->
+        <div class="card hidden" id="ttabSubmissions">
+          <div class="filters-bar">
+            <div class="filter-group" style="min-width:220px;">
+              <label>รายวิชา (รหัสวิชาตามหลักสูตร)</label>
+              <select class="select" id="subFilterSubject">
+                <option value="all">ทุกวิชา (ม.ต้น &amp; ม.ปลาย)</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label>ระดับชั้น</label>
+              <select class="select" id="subFilterGrade">
+                <option value="all">ทุกชั้น (ม.1–ม.6)</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label>สถานะ</label>
+              <select class="select" id="subFilterStatus">
+                <option value="pending">รอตรวจ</option>
+                <option value="all">ทั้งหมด</option>
+                <option value="graded">ตรวจให้คะแนนแล้ว</option>
+              </select>
+            </div>
+          </div>
+          <div id="submissionsList"></div>
+        </div>
+
+        <!-- Tab 3: Curriculum & Online Submission Setup -->
+        <div class="card hidden" id="ttabCurriculum">
+          <div class="filters-bar">
+            <div class="filter-group">
+              <label>ระดับชั้น</label>
+              <select class="select" id="curGrade"></select>
+            </div>
+            <div class="filter-group" style="min-width:230px;">
+              <label>รายวิชา (ตามหลักสูตรระดับชั้น)</label>
+              <select class="select" id="curSubject"></select>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="btnResetCurriculum" type="button">↺ คืนค่าบทเรียนเริ่มต้น</button>
+          </div>
+          <p style="font-size:13px; color:var(--text-muted); margin-top:0;">
+            ปรับแก้ไขชื่อบท คำชี้แจงงาน กำหนดส่ง และลิงก์เอกสาร/แบบฟอร์มของแต่ละช่องคะแนน (10-10-10-20-10-10-10-20) สำหรับระดับชั้นที่เลือก
+          </p>
+          <div id="curriculumEditorList" style="display:flex; flex-direction:column; gap:14px;"></div>
+        </div>
+
+        <!-- Tab 4: Sync & Backup -->
+        <div class="card hidden" id="ttabSync">
+          <div class="grid-2">
+            <div class="info-block">
+              <h3 style="margin:0 0 8px; font-size:16px;">💾 สำรองข้อมูล &amp; ส่งออกไฟล์</h3>
+              <p style="font-size:13px; color:var(--text-muted); margin:0 0 12px;">
+                ส่งออกคะแนนทั้งหมดเป็นไฟล์ JSON เพื่อสำรองข้อมูล หรือย้ายไปเปิดเครื่องอื่น และส่งออกไฟล์ CSV เปิดใน Excel ได้ทันที
+              </p>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button class="btn btn-primary btn-sm" id="btnExportJson" type="button">⬇ สำรองข้อมูลทั้งหมด (.json)</button>
+                <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                  ⬆ นำเข้าข้อมูล (.json)
+                  <input type="file" id="inputImportJson" accept=".json" style="display:none;" />
+                </label>
+                <button class="btn btn-success btn-sm" id="btnExportAllCsv" type="button">📊 ส่งออกคะแนนรวมทุกห้อง (.csv)</button>
+              </div>
+              <hr style="border:none; border-top:1px solid var(--border); margin:16px 0;" />
+              <div class="form-field">
+                <label>เปลี่ยนรหัสผ่านคุณครู (PIN)</label>
+                <div style="display:flex; gap:8px;">
+                  <input type="password" class="input" id="inputNewPin" placeholder="กรอกรหัสผ่านใหม่" autocomplete="new-password" style="max-width:180px;" />
+                  <button class="btn btn-secondary btn-sm" id="btnSavePin" type="button">บันทึกรหัสผ่าน</button>
+                </div>
+              </div>
+              <div class="form-field" style="margin-bottom:0;">
+                <label>รีเซ็ตรหัสผ่านนักเรียนกลับเป็นค่าเริ่มต้น (กรณีนักเรียนลืมรหัส)</label>
+                <div style="display:flex; gap:8px;">
+                  <input type="text" class="input" id="inputResetStuId" placeholder="กรอกรหัสนักเรียน" style="max-width:180px;" />
+                  <button class="btn btn-secondary btn-sm" id="btnResetStuPass" type="button">🔑 รีเซ็ตรหัส</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="info-block">
+              <h3 style="margin:0 0 8px; font-size:16px;">🗄️ เชื่อมต่อฐานข้อมูล Supabase (GitHub Pages Ready)</h3>
+              <p style="font-size:13px; color:var(--text-muted); margin:0 0 10px;">
+                เชื่อมต่อฐานข้อมูล PostgreSQL บน <strong>Supabase</strong> เพื่อให้นักเรียนที่เปิดลิงก์จาก GitHub Pages มองเห็นคะแนนและส่งงานออนไลน์เข้าฐานข้อมูลเดียวกันแบบเรียลไทม์ (หรือใส่ค่าไว้ในไฟล์ <code>data/supabase-config.js</code> เพื่อให้เชื่อมต่ออัตโนมัติทุกคน)
+              </p>
+              <div class="form-field">
+                <label>Supabase Project URL</label>
+                <input type="url" class="input" id="inputSupabaseUrl" placeholder="https://xxxxxxxxxxxx.supabase.co" />
+              </div>
+              <div class="form-field">
+                <label>Supabase Anon Public Key</label>
+                <input type="text" class="input" id="inputSupabaseAnonKey" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." />
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button class="btn btn-primary btn-sm" id="btnSaveSupabase" type="button">💾 บันทึก &amp; ซิงก์ทันที</button>
+                <button class="btn btn-secondary btn-sm" id="btnPullCloud" type="button">⬇ ดึงข้อมูลจาก Supabase</button>
+                <button class="btn btn-secondary btn-sm" id="btnPushCloud" type="button">⬆ อัปโหลดขึ้น Supabase</button>
+                <button class="btn btn-secondary btn-sm" id="btnShowSupabaseGuide" type="button">📖 คู่มือ SQL &amp; Deploy GitHub</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <div class="footer-title">ระบบส่งงานครูอนุวัฒน์ ทองพรหม</div>
+      <div class="footer-dev">
+        ผู้พัฒนาระบบ: <strong>นายอนุวัฒน์ ทองพรหม</strong> กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา โรงเรียนมัธยมวชิราลงกรณวราราม
+      </div>
+      <div class="footer-contacts">
+        <a class="footer-contact-pill" href="tel:0951439545">📞 เบอร์ติดต่อ: <strong>0951439545</strong></a>
+        <span class="footer-contact-pill">💬 LINE ID: <strong>N_anw_tp</strong></span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== CHAPTER DETAIL & SUBMISSION MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="chapterModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="chapter-slot-tag" id="modalSlotTag">ช่องที่ 1 • 10 คะแนน</span>
+          <h2 style="margin:8px 0 4px; font-size:19px;" id="modalChapterTitle">-</h2>
+          <div style="font-size:13px; color:var(--text-muted);" id="modalSubjectGrade">-</div>
+        </div>
+        <button class="modal-close" id="btnCloseChapterModal" type="button">×</button>
+      </div>
+
+      <div class="info-block">
+        <strong>📌 ภาระงาน / สิ่งที่ต้องทำ:</strong>
+        <div id="modalTaskTitle" style="font-weight:600; margin-top:4px;"></div>
+        <div id="modalDescription" style="margin-top:4px;"></div>
+        <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:10px; font-size:12.5px; color:var(--text-muted);">
+          <span id="modalDueDate">กำหนดส่ง: -</span>
+          <span id="modalSubType">รูปแบบงาน: -</span>
+        </div>
+      </div>
+
+      <div class="info-block" style="background:#f0f9ff; border-color:#bae6fd;">
+        <strong>📖 สรุปบทเรียน:</strong>
+        <div id="modalSummary" style="margin-top:4px;"></div>
+        <div id="modalExternalLinkWrap" class="hidden" style="margin-top:10px;">
+          <a id="modalExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">
+            🔗 เปิดใบงาน / สื่อการสอน / ลิงก์ภายนอก
+          </a>
+        </div>
+      </div>
+
+      <div class="info-block" id="modalScoreStatusBlock">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <strong>คะแนนปัจจุบัน:</strong> <span id="modalCurrentScore" style="font-size:16px; font-weight:700;">-</span>
+          </div>
+          <span class="badge badge-neutral" id="modalCurrentStatus">-</span>
+        </div>
+        <div id="modalTeacherComment" style="font-size:12.5px; color:var(--text-muted); margin-top:6px;"></div>
+      </div>
+
+      <!-- Existing submission display -->
+      <div class="info-block hidden" id="modalExistingSubBlock" style="background:#f0fdf4; border-color:#bbf7d0;">
+        <strong>✅ ประวัติการส่งงานออนไลน์ของคุณ:</strong>
+        <div id="modalExistingSubDetails" style="margin-top:6px; font-size:13px;"></div>
+      </div>
+
+      <!-- Submission Form -->
+      <form id="chapterSubmitForm" style="margin-top:14px;">
+        <h3 style="margin:0 0 10px; font-size:15.5px;">📤 ช่องทางส่งงานออนไลน์บทนี้</h3>
+        <div class="info-block hidden" id="modalSubClosedNotice" style="background:var(--danger-light); border-color:#fecaca; color:var(--danger);">
+          🚫 <strong>ขณะนี้ปิดรับการส่งงานออนไลน์ (20:00 – 08:00 น.)</strong> กรุณากลับมาส่งงานในช่วงเวลา 08:00 – 20:00 น.
+        </div>
+        <div id="modalSubFieldsWrap">
+          <div class="form-field">
+            <label>วางลิงก์งาน (Google Drive / Canva / YouTube / Google Docs)</label>
+            <input type="url" class="input" id="subLinkInput" placeholder="https://..." />
+          </div>
+          <div class="form-field">
+            <label>หรือแนบไฟล์รูปภาพ / เอกสาร (ไม่เกิน 1.5 MB)</label>
+            <input type="file" class="input" id="subFileInput" accept="image/*,.pdf,.doc,.docx" />
+            <div id="subFilePreview" style="margin-top:6px; font-size:12px; color:var(--text-muted);"></div>
+          </div>
+          <div class="form-field">
+            <label>ข้อความถึงคุณครู (ถ้ามี)</label>
+            <textarea class="textarea" id="subNoteInput" rows="2" placeholder="เช่น ส่งงานเรียบร้อยแล้วครับ / อธิบายเพิ่มเติม..."></textarea>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button class="btn btn-secondary" id="btnCancelChapterModal" type="button">ปิดหน้าต่าง</button>
+          <button class="btn btn-primary" id="btnSubmitChapter" type="submit">📨 ส่งงานออนไลน์</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== STUDENT CHANGE PASSWORD MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="studentPasswordModal">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0; font-size:18px;">🔑 เปลี่ยนรหัสผ่านนักเรียน</h2>
+          <div style="font-size:13px; color:var(--text-muted);" id="stuPassModalSub">-</div>
+        </div>
+        <button class="modal-close" id="btnCloseStuPassModal" type="button">×</button>
+      </div>
+      <form id="studentChangePassForm">
+        <div class="form-field">
+          <label>รหัสผ่านเดิม</label>
+          <input type="password" class="input" id="stuOldPass" autocomplete="current-password" required />
+        </div>
+        <div class="form-field">
+          <label>รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)</label>
+          <input type="password" class="input" id="stuNewPass" autocomplete="new-password" required />
+        </div>
+        <div class="form-field">
+          <label>ยืนยันรหัสผ่านใหม่</label>
+          <input type="password" class="input" id="stuConfirmPass" autocomplete="new-password" required />
+        </div>
+        <div class="error-msg hidden" id="stuPassError" style="margin-bottom:10px;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button class="btn btn-secondary" id="btnCancelStuPassModal" type="button">ยกเลิก</button>
+          <button class="btn btn-primary" type="submit">💾 บันทึกรหัสผ่านใหม่</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== BULK MISSING MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="bulkMissingModal">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0; font-size:18px;">🚩 จัดการสถานะงานขาดส่งทั้งห้อง</h2>
+          <div style="font-size:13px; color:var(--text-muted);">เลือกช่องคะแนนที่ต้องการอัปเดตสำหรับห้องที่กำลังดู</div>
+        </div>
+        <button class="modal-close" id="btnCloseBulkModal" type="button">×</button>
+      </div>
+      <div class="form-field">
+        <label>เลือกช่องคะแนน</label>
+        <select class="select" id="bulkSlotSelect"></select>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px; margin-top:14px;">
+        <button class="btn btn-danger" id="btnBulkSetMissing" type="button">🚩 ทำเครื่องหมายนักเรียนที่ยังว่างคะแนนเป็น "ขาดส่ง"</button>
+        <button class="btn btn-secondary" id="btnBulkClearMissing" type="button">🧹 ล้างสถานะ "ขาดส่ง" (กลับเป็นรอตรวจ/ยังไม่ถึงกำหนด)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SUPABASE & GITHUB GUIDE MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="supabaseGuideModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0; font-size:18px;">📖 คู่มือตั้งค่า Supabase Database &amp; Deploy บน GitHub Pages</h2>
+          <div style="font-size:13px; color:var(--text-muted);">ใช้งานคู่กันฟรีระหว่าง GitHub Pages (หน้าเว็บ) และ Supabase (ฐานข้อมูล PostgreSQL)</div>
+        </div>
+        <button class="modal-close" id="btnCloseSupabaseModal" type="button">×</button>
+      </div>
+      <ol style="font-size:13.5px; padding-left:20px; margin-top:0;">
+        <li>สมัคร/เข้าใช้งานที่ <strong>supabase.com</strong> แล้วสร้างโปรเจกต์ใหม่</li>
+        <li>ไปที่เมนู <strong>SQL Editor → New query</strong> แล้ววางโค้ด SQL ด้านล่างนี้ (หรือใช้ไฟล์ <code>supabase/schema.sql</code>) จากนั้นกด <strong>Run</strong></li>
+        <li>ไปที่ <strong>Project Settings → API</strong> คัดลอก <strong>Project URL</strong> และ <strong>anon / public key</strong></li>
+        <li>นำค่าทั้งสองไปใส่ในไฟล์ <code>data/supabase-config.js</code> (เพื่อให้นักเรียนทุกคนเชื่อมอัตโนมัติ) หรือกรอกในช่องตั้งค่าแท็บนี้</li>
+        <li>สร้าง Repository บน <strong>GitHub</strong> อัปโหลดโค้ดขึ้น Branch <code>main</code> แล้วเปิด <strong>Settings → Pages → Source: GitHub Actions</strong> (มีไฟล์ workflow ที่ <code>.github/workflows/deploy-pages.yml</code> แล้ว)</li>
+      </ol>
+      <div class="code-box" id="supabaseSqlBox"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+        <button class="btn btn-primary btn-sm" id="btnCopySupabaseSql" type="button">📋 คัดลอกโค้ด SQL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CURRICULUM OVERVIEW MODAL (ม.ต้น / ม.ปลาย) ==================== -->
+  <div class="modal-backdrop hidden" id="curriculumOverviewModal">
+    <div class="modal-card" style="max-width:920px;">
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0; font-size:18px;">📋 โครงสร้างรายวิชาตามหลักสูตร กลุ่มสาระฯ สุขศึกษาและพลศึกษา (ปรับปรุง 2567)</h2>
+          <div style="font-size:13px; color:var(--text-muted);">โรงเรียนมัธยมวชิราลงกรณวราราม • แยกระดับชั้น ม.ต้น (ม.1–ม.3) และ ม.ปลาย (ม.4–ม.6)</div>
+        </div>
+        <button class="modal-close" id="btnCloseCurriculumOverview" type="button">×</button>
+      </div>
+      <div id="curriculumOverviewBody"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toastEl"></div>
+
+  <script src="data/supabase-config.js"></script>
+  <script src="data/students.js"></script>
+  <script src="data/curriculum.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
