@@ -4,18 +4,19 @@
   const STORAGE_KEY = "wcr_school_gradebook_v1";
   const DEFAULT_PIN_HASH = "d58e9b615806341549ab85bb32810b62a183069849d1f776de06618cd73a5a76";
   const DEFAULT_STUDENT_PASS_HASH = "cb6c81c013d8358887159b4220836dd02c4dae5e4a82b7133ed075b4a99bcdf7";
+  const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
   const COURSEWORK_INDICES = [0, 1, 2, 4, 5, 6];
   const EXAM_INDICES = [3, 7];
   const GRADES_ORDER = ["ม.1", "ม.2", "ม.3", "ม.4", "ม.5", "ม.6"];
 
   // Index students, rooms & subjects for fast lookup
-  const STUDENTS = window.SCHOOL_STUDENTS || [];
-  const ROOMS = window.SCHOOL_ROOMS || [];
+  const BASE_STUDENTS = window.SCHOOL_STUDENTS || [];
+  const BASE_ROOMS = window.SCHOOL_ROOMS || [];
   const SUBJECT_CATALOG = window.SUBJECT_CATALOG || [];
+  let STUDENTS = [];
+  let ROOMS = [];
   const studentById = new Map();
   const roomByName = new Map();
-  STUDENTS.forEach((s) => studentById.set(String(s.id).trim(), s));
-  ROOMS.forEach((r) => roomByName.set(r.room, r));
 
   // App state
   let store = loadStore();
@@ -31,9 +32,61 @@
     gbSearch: "",
     curGrade: "ม.1",
     curSubject: SUBJECT_CATALOG[0]?.id || "พ21101",
+    stuListGrade: "ม.1",
+    stuListRoom: "ม.1-1",
+    stuListSearch: "",
     modalContext: null, // { studentId, subject, slotIndex }
     pendingUploadFile: null
   };
+
+  function rebuildStudentRoster() {
+    const customList = Array.isArray(store.customStudents) ? store.customStudents : [];
+    const seen = new Set();
+    const merged = [];
+
+    BASE_STUDENTS.forEach((s) => {
+      const id = String(s.id).trim();
+      if (!seen.has(id)) {
+        seen.add(id);
+        merged.push({ ...s, id, isCustom: false });
+      }
+    });
+    customList.forEach((s) => {
+      const id = String(s.id || "").trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        merged.push({
+          id,
+          no: Number(s.no) || 1,
+          prefix: s.prefix || "",
+          firstName: s.firstName || "",
+          lastName: s.lastName || "",
+          room: s.room || "ม.1-1",
+          grade: s.grade || "ม.1",
+          isCustom: true
+        });
+      }
+    });
+
+    STUDENTS = merged;
+    studentById.clear();
+    STUDENTS.forEach((s) => studentById.set(s.id, s));
+
+    const countByRoom = new Map();
+    STUDENTS.forEach((s) => countByRoom.set(s.room, (countByRoom.get(s.room) || 0) + 1));
+
+    ROOMS = BASE_ROOMS.map((r) => ({
+      ...r,
+      count: countByRoom.get(r.room) || 0
+    }));
+    roomByName.clear();
+    ROOMS.forEach((r) => roomByName.set(r.room, r));
+
+    const summaryEl = document.getElementById("teacherStuCountSummary");
+    if (summaryEl) {
+      summaryEl.textContent = `ข้อมูลนักเรียนทั้งหมด ${STUDENTS.length} คน จาก ${ROOMS.length} ห้องเรียน (เพิ่มใหม่ ${customList.length} คน) • บันทึกอัตโนมัติทุกการแก้ไข`;
+    }
+  }
 
   // ==================== PIN HASH & STORAGE & CLOUD SYNC ====================
   function sha256Hex(asciiStr) {
@@ -134,9 +187,10 @@
 
   function createDefaultStore() {
     return {
-      version: 4,
+      version: 5,
       pinHash: DEFAULT_PIN_HASH,
       studentPinHashes: {},
+      customStudents: [],
       supabaseUrl: "",
       supabaseAnonKey: "",
       updatedAt: new Date().toISOString(),
@@ -163,6 +217,7 @@
           supabaseUrl: parsed.supabaseUrl || "",
           supabaseAnonKey: parsed.supabaseAnonKey || "",
           studentPinHashes: parsed.studentPinHashes || {},
+          customStudents: Array.isArray(parsed.customStudents) ? parsed.customStudents : [],
           scores: parsed.scores || {},
           submissions: parsed.submissions || {},
           curriculumOverrides: parsed.curriculumOverrides || {}
@@ -191,6 +246,7 @@
     submissions: new Set(),
     curriculum: new Set(),
     studentPins: new Set(),
+    customStudents: new Set(),
     teacherPin: false,
     fullPush: false
   };
@@ -207,6 +263,9 @@
   function markStudentPinDirty(studentId) {
     pendingSync.studentPins.add(studentId);
   }
+  function markCustomStudentDirty(studentId) {
+    pendingSync.customStudents.add(studentId);
+  }
   function markTeacherPinDirty() {
     pendingSync.teacherPin = true;
   }
@@ -214,13 +273,36 @@
     pendingSync.fullPush = true;
   }
 
+  function writeStoreToLocalCache() {
+    const compactSubs = {};
+    Object.entries(store.submissions || {}).forEach(([k, s]) => {
+      compactSubs[k] = {
+        ...s,
+        hasRemoteFile: Boolean(s.hasRemoteFile || s.fileDataUrl || s.fileName),
+        // เก็บเฉพาะไฟล์ขนาดเล็ก (< 150KB) ลง localStorage กันพื้นที่เต็ม 5MB (ไฟล์ใหญ่เก็บใน Supabase + หน่วยความจำ)
+        fileDataUrl: s.fileDataUrl && s.fileDataUrl.length < 200000 ? s.fileDataUrl : ""
+      };
+    });
+    const cacheCopy = { ...store, submissions: compactSubs };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cacheCopy));
+    } catch (e) {
+      // Fallback: ล้าง fileDataUrl ทั้งหมดออกจาก localStorage cache แต่คงคะแนนและสถานะไว้ครบ 100%
+      const ultraCompact = {};
+      Object.entries(compactSubs).forEach(([k, s]) => {
+        ultraCompact[k] = { ...s, fileDataUrl: "" };
+      });
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...store, submissions: ultraCompact }));
+      } catch (e2) {
+        console.warn("Local cache write failed:", e2);
+      }
+    }
+  }
+
   function saveStore(skipCloudPush = false) {
     store.updatedAt = new Date().toISOString();
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-    } catch (e) {
-      showToast("⚠️ พื้นที่จัดเก็บในเบราว์เซอร์เต็ม กรุณาลบไฟล์แนบขนาดใหญ่หรือสำรองข้อมูล");
-    }
+    writeStoreToLocalCache();
     updateSyncPill();
     updatePendingBadge();
     if (!skipCloudPush && isSupabaseConfigured()) {
@@ -233,7 +315,7 @@
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
       pushToCloud(true);
-    }, 900);
+    }, 800);
   }
 
   async function sbRequest(path, { method = "GET", body = null, prefer = "" } = {}) {
@@ -270,26 +352,46 @@
       Object.keys(store.scores || {}).length > 0 ||
       Object.keys(store.submissions || {}).length > 0 ||
       Object.keys(store.curriculumOverrides || {}).length > 0 ||
-      Object.keys(store.studentPinHashes || {}).length > 0
+      Object.keys(store.studentPinHashes || {}).length > 0 ||
+      (store.customStudents || []).length > 0
     );
+  }
+
+  async function loadSubmissionFileData(key) {
+    const sub = store.submissions?.[key];
+    if (!sub) return "";
+    if (sub.fileDataUrl) return sub.fileDataUrl;
+    if (!isSupabaseConfigured()) return "";
+    try {
+      const rows = await sbRequest(`school_submissions?key=eq.${encodeURIComponent(key)}&select=file_data_url`);
+      const dataUrl = rows?.[0]?.file_data_url || "";
+      if (dataUrl) sub.fileDataUrl = dataUrl;
+      return dataUrl;
+    } catch (e) {
+      console.warn("Lazy load file error:", e);
+      return "";
+    }
   }
 
   async function pullFromCloud(silent = false) {
     if (!isSupabaseConfigured()) return false;
     try {
-      const [scoreRows, subRows, curRows, stuPinRows, teacherRows] = await Promise.all([
+      // ดึง metadata งานโดยไม่ดึง file_data_url ทั้งหมดพร้อมกัน เพื่อไม่ให้ Supabase timeout (HTTP 500)
+      const [scoreRows, subRows, curRows, stuPinRows, teacherRows, customStuRows] = await Promise.all([
         sbRequest("school_scores?select=student_id,subject_id,values_json,statuses_json,comments_json,updated_at"),
-        sbRequest("school_submissions?select=key,student_id,subject_id,slot_index,link,file_name,file_type,file_data_url,note,submitted_at,status,score_given,teacher_note"),
+        sbRequest("school_submissions?select=key,student_id,subject_id,slot_index,link,file_name,file_type,note,submitted_at,status,score_given,teacher_note"),
         sbRequest("curriculum_overrides?select=grade,subject_id,slots_json,updated_at"),
         sbRequest("student_pins?select=student_id,pin_hash"),
-        sbRequest("teacher_config?id=eq.default&select=pin_hash")
+        sbRequest("teacher_config?id=eq.default&select=pin_hash"),
+        sbRequest("custom_students?select=id,no,prefix,first_name,last_name,room,grade").catch(() => null)
       ]);
 
       const cloudIsEmpty =
         (!scoreRows || scoreRows.length === 0) &&
         (!subRows || subRows.length === 0) &&
         (!curRows || curRows.length === 0) &&
-        (!stuPinRows || stuPinRows.length === 0);
+        (!stuPinRows || stuPinRows.length === 0) &&
+        (!customStuRows || customStuRows.length === 0);
 
       if (cloudIsEmpty && hasAnyLocalData()) {
         if (!silent) showToast("ℹ️ ฐานข้อมูล Supabase ยังไม่มีข้อมูล — กำลังซิงก์ข้อมูลในเครื่องขึ้น Supabase แทน");
@@ -307,8 +409,18 @@
         };
       });
 
+      // คงค่าคะแนนที่รอซิงก์ค้างในเครื่องไว้กันการทับโดยไม่ได้ตั้งใจ
+      pendingSync.scores.forEach((pair) => {
+        const [sid, subjId] = pair.split("||");
+        if (store.scores?.[sid]?.[subjId]) {
+          if (!nextScores[sid]) nextScores[sid] = {};
+          nextScores[sid][subjId] = store.scores[sid][subjId];
+        }
+      });
+
       const nextSubs = {};
       (subRows || []).forEach((r) => {
+        const cachedDataUrl = store.submissions?.[r.key]?.fileDataUrl || "";
         nextSubs[r.key] = {
           key: r.key,
           studentId: r.student_id,
@@ -317,13 +429,20 @@
           link: r.link || "",
           fileName: r.file_name || "",
           fileType: r.file_type || "",
-          fileDataUrl: r.file_data_url || "",
+          fileDataUrl: cachedDataUrl,
+          hasRemoteFile: Boolean(r.file_name),
           note: r.note || "",
           submittedAt: r.submitted_at || new Date().toISOString(),
           status: r.status || "pending",
           scoreGiven: r.score_given !== null && r.score_given !== undefined ? Number(r.score_given) : null,
           teacherNote: r.teacher_note || ""
         };
+      });
+
+      pendingSync.submissions.forEach((key) => {
+        if (store.submissions?.[key]) {
+          nextSubs[key] = store.submissions[key];
+        }
       });
 
       const nextCur = {};
@@ -339,6 +458,18 @@
         if (r.student_id && r.pin_hash) nextPins[r.student_id] = r.pin_hash;
       });
 
+      if (Array.isArray(customStuRows)) {
+        store.customStudents = customStuRows.map((r) => ({
+          id: r.id,
+          no: Number(r.no) || 1,
+          prefix: r.prefix || "",
+          firstName: r.first_name || "",
+          lastName: r.last_name || "",
+          room: r.room || "ม.1-1",
+          grade: r.grade || "ม.1"
+        }));
+      }
+
       store.scores = nextScores;
       store.submissions = nextSubs;
       store.curriculumOverrides = nextCur;
@@ -347,7 +478,8 @@
         store.pinHash = teacherRows[0].pin_hash;
       }
 
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      rebuildStudentRoster();
+      writeStoreToLocalCache();
       if (!silent) showToast("🗄️ ดึงข้อมูลจากฐานข้อมูล Supabase สำเร็จ");
       renderAll();
       return true;
@@ -360,7 +492,7 @@
   async function pushToCloud(silent = false, forceFull = false) {
     if (!isSupabaseConfigured()) return false;
     try {
-      const doFull = forceFull || pendingSync.fullPush || !silent;
+      const doFull = forceFull || pendingSync.fullPush;
       const nowIso = new Date().toISOString();
 
       // 1. Score rows
@@ -395,11 +527,28 @@
         });
       }
 
-      // 2. Submission rows
-      const subRows = [];
-      if (doFull) {
-        Object.values(store.submissions || {}).forEach((s) => {
-          subRows.push({
+      // 2. Submission rows: แยกกรณี "ส่งไฟล์ใหม่/แถวใหม่" (POST upsert) กับ "อัปเดตคะแนน/ข้อความโดยไม่ทับไฟล์เดิม" (PATCH)
+      const subUpsertsWithFile = [];
+      const subPatchesMetadataOnly = [];
+      const subTargetList = doFull
+        ? Object.values(store.submissions || {})
+        : Array.from(pendingSync.submissions).map((k) => store.submissions?.[k]).filter(Boolean);
+
+      subTargetList.forEach((s) => {
+        if (s.hasRemoteFile && !s.fileDataUrl) {
+          subPatchesMetadataOnly.push({
+            key: s.key,
+            body: {
+              link: s.link || "",
+              note: s.note || "",
+              submitted_at: s.submittedAt || nowIso,
+              status: s.status || "pending",
+              score_given: s.scoreGiven ?? null,
+              teacher_note: s.teacherNote || ""
+            }
+          });
+        } else {
+          subUpsertsWithFile.push({
             key: s.key,
             student_id: s.studentId,
             subject_id: s.subject,
@@ -414,29 +563,8 @@
             score_given: s.scoreGiven ?? null,
             teacher_note: s.teacherNote || ""
           });
-        });
-      } else {
-        pendingSync.submissions.forEach((key) => {
-          const s = store.submissions?.[key];
-          if (s) {
-            subRows.push({
-              key: s.key,
-              student_id: s.studentId,
-              subject_id: s.subject,
-              slot_index: s.slotIndex,
-              link: s.link || "",
-              file_name: s.fileName || "",
-              file_type: s.fileType || "",
-              file_data_url: s.fileDataUrl || "",
-              note: s.note || "",
-              submitted_at: s.submittedAt || nowIso,
-              status: s.status || "pending",
-              score_given: s.scoreGiven ?? null,
-              teacher_note: s.teacherNote || ""
-            });
-          }
-        });
-      }
+        }
+      });
 
       // 3. Curriculum overrides
       const curRows = [];
@@ -467,6 +595,24 @@
         });
       }
 
+      // 5. Custom Students
+      const customStuRows = [];
+      const targetCustomList = doFull
+        ? store.customStudents || []
+        : (store.customStudents || []).filter((cs) => pendingSync.customStudents.has(cs.id));
+      targetCustomList.forEach((cs) => {
+        customStuRows.push({
+          id: cs.id,
+          no: Number(cs.no) || 1,
+          prefix: cs.prefix || "",
+          first_name: cs.firstName || "",
+          last_name: cs.lastName || "",
+          room: cs.room || "ม.1-1",
+          grade: cs.grade || "ม.1",
+          updated_at: nowIso
+        });
+      });
+
       const ops = [];
       if (scoreRows.length > 0) {
         ops.push(
@@ -477,14 +623,27 @@
           })
         );
       }
-      if (subRows.length > 0) {
-        ops.push(
-          sbRequest("school_submissions?on_conflict=key", {
-            method: "POST",
-            body: subRows,
-            prefer: "resolution=merge-duplicates,return=minimal"
-          })
-        );
+      if (subUpsertsWithFile.length > 0) {
+        for (const row of subUpsertsWithFile) {
+          ops.push(
+            sbRequest("school_submissions?on_conflict=key", {
+              method: "POST",
+              body: [row],
+              prefer: "resolution=merge-duplicates,return=minimal"
+            })
+          );
+        }
+      }
+      if (subPatchesMetadataOnly.length > 0) {
+        for (const p of subPatchesMetadataOnly) {
+          ops.push(
+            sbRequest(`school_submissions?key=eq.${encodeURIComponent(p.key)}`, {
+              method: "PATCH",
+              body: p.body,
+              prefer: "return=minimal"
+            })
+          );
+        }
       }
       if (curRows.length > 0) {
         ops.push(
@@ -513,19 +672,36 @@
           })
         );
       }
+      if (customStuRows.length > 0) {
+        ops.push(
+          sbRequest("custom_students?on_conflict=id", {
+            method: "POST",
+            body: customStuRows,
+            prefer: "resolution=merge-duplicates,return=minimal"
+          }).catch((e) => {
+            console.warn("custom_students sync skipped (table may need SQL creation):", e.message);
+          })
+        );
+      }
 
       await Promise.all(ops);
+      subUpsertsWithFile.forEach((r) => {
+        if (store.submissions[r.key] && r.file_name) {
+          store.submissions[r.key].hasRemoteFile = true;
+        }
+      });
       pendingSync.scores.clear();
       pendingSync.submissions.clear();
       pendingSync.curriculum.clear();
       pendingSync.studentPins.clear();
+      pendingSync.customStudents.clear();
       pendingSync.teacherPin = false;
       pendingSync.fullPush = false;
 
       if (!silent) showToast("🗄️ อัปโหลดข้อมูลขึ้น Supabase สำเร็จ");
       return true;
     } catch (err) {
-      if (!silent) showToast("❌ อัปโหลด Supabase ไม่สำเร็จ: " + err.message);
+      if (!silent) showToast("❌ บันทึกขึ้น Supabase ไม่สำเร็จ: " + err.message);
     }
     return false;
   }
@@ -753,8 +929,53 @@
   function sanitizeUploadDataUrl(raw) {
     const u = String(raw || "").trim();
     if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(u)) return u;
-    if (/^data:application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document);base64,/i.test(u)) return u;
+    if (/^data:application\/(pdf|msword|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|presentationml\.presentation)|vnd\.ms-powerpoint);base64,/i.test(u)) return u;
     return "";
+  }
+
+  // สีประจำรายวิชาแบบหลากสีสัน ดึงดูดให้นักเรียนเข้ามาดูคะแนนและส่งงาน
+  const SUBJECT_THEME_MAP = {
+    "พ21101": { accent: "#0284c7", soft: "#f0f9ff", grad: "linear-gradient(135deg, #0284c7, #38bdf8)", shadow: "rgba(2, 132, 199, 0.28)" },
+    "พ21102": { accent: "#059669", soft: "#ecfdf5", grad: "linear-gradient(135deg, #059669, #34d399)", shadow: "rgba(5, 150, 105, 0.28)" },
+    "พ21103": { accent: "#e11d48", soft: "#fff1f2", grad: "linear-gradient(135deg, #e11d48, #fb7185)", shadow: "rgba(225, 29, 72, 0.28)" },
+    "พ21104": { accent: "#d97706", soft: "#fffbeb", grad: "linear-gradient(135deg, #d97706, #fbbf24)", shadow: "rgba(217, 119, 6, 0.28)" },
+
+    "พ22101": { accent: "#2563eb", soft: "#eff6ff", grad: "linear-gradient(135deg, #2563eb, #60a5fa)", shadow: "rgba(37, 99, 235, 0.28)" },
+    "พ22102": { accent: "#0d9488", soft: "#f0fdfa", grad: "linear-gradient(135deg, #0d9488, #2dd4bf)", shadow: "rgba(13, 148, 136, 0.28)" },
+    "พ22103": { accent: "#db2777", soft: "#fdf2f8", grad: "linear-gradient(135deg, #db2777, #f472b6)", shadow: "rgba(219, 39, 119, 0.28)" },
+    "พ22104": { accent: "#ea580c", soft: "#fff7ed", grad: "linear-gradient(135deg, #ea580c, #fb923c)", shadow: "rgba(234, 88, 12, 0.28)" },
+
+    "พ23101": { accent: "#4f46e5", soft: "#eef2ff", grad: "linear-gradient(135deg, #4f46e5, #818cf8)", shadow: "rgba(79, 70, 229, 0.28)" },
+    "พ23102": { accent: "#16a34a", soft: "#f0fdf4", grad: "linear-gradient(135deg, #16a34a, #4ade80)", shadow: "rgba(22, 163, 74, 0.28)" },
+    "พ23103": { accent: "#be123c", soft: "#fff1f2", grad: "linear-gradient(135deg, #be123c, #f43f5e)", shadow: "rgba(190, 18, 60, 0.28)" },
+    "พ23104": { accent: "#0891b2", soft: "#ecfeff", grad: "linear-gradient(135deg, #0891b2, #22d3ee)", shadow: "rgba(8, 145, 178, 0.28)" },
+
+    "พ31101": { accent: "#0284c7", soft: "#f0f9ff", grad: "linear-gradient(135deg, #0284c7, #38bdf8)", shadow: "rgba(2, 132, 199, 0.28)" },
+    "พ31102": { accent: "#059669", soft: "#ecfdf5", grad: "linear-gradient(135deg, #059669, #34d399)", shadow: "rgba(5, 150, 105, 0.28)" },
+    "พ32101": { accent: "#2563eb", soft: "#eff6ff", grad: "linear-gradient(135deg, #2563eb, #60a5fa)", shadow: "rgba(37, 99, 235, 0.28)" },
+    "พ32102": { accent: "#0d9488", soft: "#f0fdfa", grad: "linear-gradient(135deg, #0d9488, #2dd4bf)", shadow: "rgba(13, 148, 136, 0.28)" },
+    "พ33101": { accent: "#4f46e5", soft: "#eef2ff", grad: "linear-gradient(135deg, #4f46e5, #818cf8)", shadow: "rgba(79, 70, 229, 0.28)" },
+    "พ33102": { accent: "#0891b2", soft: "#ecfeff", grad: "linear-gradient(135deg, #0891b2, #22d3ee)", shadow: "rgba(8, 145, 178, 0.28)" },
+
+    "พ30207": { accent: "#7c3aed", soft: "#f5f3ff", grad: "linear-gradient(135deg, #7c3aed, #a78bfa)", shadow: "rgba(124, 58, 237, 0.30)" },
+    "พ30208": { accent: "#15803d", soft: "#f0fdf4", grad: "linear-gradient(135deg, #15803d, #22c55e)", shadow: "rgba(21, 128, 61, 0.30)" },
+    "พ30209": { accent: "#0e7490", soft: "#ecfeff", grad: "linear-gradient(135deg, #0e7490, #06b6d4)", shadow: "rgba(14, 116, 144, 0.30)" },
+    "พ30210": { accent: "#ea580c", soft: "#fff7ed", grad: "linear-gradient(135deg, #ea580c, #fb923c)", shadow: "rgba(234, 88, 12, 0.30)" },
+    "พ30211": { accent: "#c026d3", soft: "#fdf4ff", grad: "linear-gradient(135deg, #c026d3, #e879f9)", shadow: "rgba(192, 38, 211, 0.30)" },
+    "พ30212": { accent: "#dc2626", soft: "#fef2f2", grad: "linear-gradient(135deg, #dc2626, #f87171)", shadow: "rgba(220, 38, 38, 0.30)" },
+    "พ30213": { accent: "#b45309", soft: "#fffbeb", grad: "linear-gradient(135deg, #b45309, #f59e0b)", shadow: "rgba(180, 83, 9, 0.30)" }
+  };
+
+  function getSubjectTheme(subjObj) {
+    const id = typeof subjObj === "string" ? subjObj : subjObj?.id;
+    return (
+      SUBJECT_THEME_MAP[id] || {
+        accent: "#2563eb",
+        soft: "#eff6ff",
+        grad: "linear-gradient(135deg, #2563eb, #0ea5e9)",
+        shadow: "rgba(37, 99, 235, 0.25)"
+      }
+    );
   }
 
   function showToast(msg) {
@@ -890,16 +1111,21 @@
       const isActive = uiState.currentSubject === s.id;
       const cls = s.type === "เพิ่มเติม" ? "elective" : s.category;
       const recNote = s.recommendedGrade ? ` • แนะนำ ${s.recommendedGrade}` : "";
+      const theme = getSubjectTheme(s);
+      const completedSlots = sSum.slotDetails.filter((d) => d.effectiveStatus === "graded" || d.effectiveStatus === "submitted").length;
+      const pctSlots = Math.round((completedSlots / 8) * 100);
+      const styleVars = `--subj-accent:${theme.accent}; --subj-soft:${theme.soft}; --subj-grad:${theme.grad}; --subj-shadow:${theme.shadow};`;
       return `
-        <button class="subject-tab ${cls} ${isActive ? "active" : ""}" type="button" data-select-subject="${escapeHtml(s.id)}">
-          <div style="min-width:0;">
+        <button class="subject-tab ${cls} ${isActive ? "active" : ""}" style="${styleVars}" type="button" data-select-subject="${escapeHtml(s.id)}">
+          <div style="min-width:0; flex:1;">
             <div class="subj-title">
               <span class="subject-code-chip">${escapeHtml(s.code)}</span>${escapeHtml(s.icon)} ${escapeHtml(s.name)}
             </div>
             <div class="subject-meta-row">
               <span>${escapeHtml(s.term)}</span>
-              <span>• ${escapeHtml(s.credits)} นก. (${s.hours} ชม.)${escapeHtml(recNote)}</span>
+              <span>• ${escapeHtml(s.credits)} นก.${escapeHtml(recNote)} • ส่ง/ตรวจแล้ว ${completedSlots}/8 ช่อง</span>
             </div>
+            <div class="subj-mini-progress"><div class="subj-mini-fill" style="width:${pctSlots}%;"></div></div>
           </div>
           <div class="subj-score-pill">${sSum.total} / 100</div>
         </button>
@@ -909,6 +1135,8 @@
     const levelBadgeCls = level === "ม.ต้น" ? "level-badge-lower" : "level-badge-upper";
     const levelLabel = level === "ม.ต้น" ? "ระดับชั้นมัธยมศึกษาตอนต้น (ม.1–ม.3)" : "ระดับชั้นมัธยมศึกษาตอนปลาย (ม.4–ม.6)";
     const activeSubjInfo = getSubjectById(uiState.currentSubject);
+    const activeTheme = getSubjectTheme(activeSubjInfo);
+    const activeStyleVars = `--subj-accent:${activeTheme.accent}; --subj-soft:${activeTheme.soft}; --subj-grad:${activeTheme.grad}; --subj-shadow:${activeTheme.shadow};`;
 
     let subjHtml = `
       <div class="subject-group-section">
@@ -917,7 +1145,7 @@
             <span class="${levelBadgeCls}">${escapeHtml(level)}</span>
             <span>รายวิชาพื้นฐาน ชั้น ${escapeHtml(stu.grade)} (${basicSubjects.length} รายวิชา)</span>
           </div>
-          <span style="font-size:12px; color:var(--text-muted);">${escapeHtml(levelLabel)} • โครงสร้างคะแนน 10-10-10-20-10-10-10-20</span>
+          <span style="font-size:12px; color:var(--text-muted);">${escapeHtml(levelLabel)} • เลือกวิชาด้านล่างเพื่อดูคะแนน &amp; ส่งงาน</span>
         </div>
         <div class="subject-tabs multi-grid">
           ${basicSubjects.map(renderSubjectCardBtn).join("")}
@@ -933,7 +1161,7 @@
               <span class="level-badge-upper">ม.ปลาย เพิ่มเติม</span>
               <span>รายวิชาเพิ่มเติม ระดับชั้น ม.4–ม.6 (${electiveSubjects.length} รายวิชา)</span>
             </div>
-            <span style="font-size:12px; color:var(--text-muted);">กดเลือกรายวิชาเพิ่มเติมที่นักเรียนลงทะเบียนเรียน</span>
+            <span style="font-size:12px; color:var(--text-muted);">🎨 แยกสีสันสดใสตามชนิดกีฬา กดเลือกรายวิชาที่เรียนได้เลย</span>
           </div>
           <div class="subject-tabs multi-grid">
             ${electiveSubjects.map(renderSubjectCardBtn).join("")}
@@ -949,14 +1177,15 @@
     }
 
     subjHtml += `
-      <div class="info-block" style="margin-bottom:0; background:#f0f9ff; border-color:#bae6fd; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+      <div class="active-subject-banner" style="${activeStyleVars}">
         <div>
-          กำลังแสดงผลคะแนนวิชา: <strong>${escapeHtml(activeSubjInfo.code)} ${escapeHtml(activeSubjInfo.name)}</strong>
-          <span class="badge ${activeSubjInfo.type === "เพิ่มเติม" ? "badge-info" : "badge-neutral"}" style="margin-left:6px;">
+          <span style="font-size:12.5px; opacity:0.9;">กำลังเปิดดู &amp; ส่งงานวิชา:</span><br>
+          <strong style="font-size:17px;">${escapeHtml(activeSubjInfo.icon)} ${escapeHtml(activeSubjInfo.code)} ${escapeHtml(activeSubjInfo.name)}</strong>
+          <span class="badge" style="margin-left:6px;">
             ${escapeHtml(activeSubjInfo.level)} • ${escapeHtml(activeSubjInfo.type)}
           </span>
         </div>
-        <span style="font-size:12.5px; color:var(--text-muted);">${escapeHtml(activeSubjInfo.term)} • ${escapeHtml(activeSubjInfo.credits)} หน่วยกิต (${activeSubjInfo.hours} ชั่วโมง)</span>
+        <span style="font-size:12.5px; font-weight:600; opacity:0.95;">${escapeHtml(activeSubjInfo.term)} • ${escapeHtml(activeSubjInfo.credits)} หน่วยกิต (${activeSubjInfo.hours} ชม.)</span>
       </div>
     `;
 
@@ -971,6 +1200,10 @@
     const subj = uiState.currentSubject;
     const summary = computeSummary(stu.id, subj);
     const chapters = getChapters(stu.grade, subj);
+    dash.style.setProperty("--subj-accent", activeTheme.accent);
+    dash.style.setProperty("--subj-soft", activeTheme.soft);
+    dash.style.setProperty("--subj-grad", activeTheme.grad);
+    dash.style.setProperty("--subj-shadow", activeTheme.shadow);
 
     // KPI Cards
     document.getElementById("kpiCoursework").textContent = `${summary.coursework} / 60`;
@@ -1077,8 +1310,22 @@
         const ch = chapters[item.index];
         const isExam = ch.category === "exam";
         const badge = renderStatusBadge(item.effectiveStatus);
+        const cardStateCls =
+          item.effectiveStatus === "graded"
+            ? "is-graded"
+            : item.effectiveStatus === "submitted"
+            ? "is-submitted"
+            : item.effectiveStatus === "missing"
+            ? "is-missing"
+            : "";
+        const ctaText =
+          item.effectiveStatus === "graded"
+            ? "👁 ดูคะแนน"
+            : item.effectiveStatus === "submitted"
+            ? "✏️ ดู / แก้ไขงาน"
+            : "🚀 ส่งงานเลย!";
         return `
-          <div class="chapter-card" data-open-chapter="${item.index}">
+          <div class="chapter-card ${cardStateCls}" data-open-chapter="${item.index}">
             <div>
               <div class="chapter-top">
                 <span class="chapter-slot-tag ${isExam ? "exam" : ""}">
@@ -1091,7 +1338,7 @@
             </div>
             <div class="chapter-footer">
               <span style="color:var(--text-muted);">📅 ${escapeHtml(ch.dueDate)}</span>
-              <span style="color:var(--primary); font-weight:600;">กดเข้าดู &amp; ส่งงาน →</span>
+              <span class="chapter-cta-pill">${ctaText}</span>
             </div>
           </div>
         `;
@@ -1182,6 +1429,20 @@
         const safeImgUrl = sanitizeUploadDataUrl(sub.fileDataUrl);
         if (safeImgUrl && sub.fileType && sub.fileType.startsWith("image/")) {
           html += `<img src="${escapeHtml(safeImgUrl)}" alt="หลักฐานงาน" style="max-width:100%; max-height:220px; border-radius:8px; margin-top:8px; border:1px solid var(--border);" />`;
+        } else if (sub.hasRemoteFile && !sub.fileDataUrl) {
+          html += `<div data-modal-lazy-file="1" style="margin-top:6px;"><span style="font-size:12px; color:var(--text-muted);">⏳ กำลังโหลดไฟล์แนบจาก Supabase...</span></div>`;
+          loadSubmissionFileData(sub.key).then((loadedUrl) => {
+            const wrap = subDetails.querySelector('[data-modal-lazy-file="1"]');
+            if (!wrap) return;
+            const cleanUrl = sanitizeUploadDataUrl(loadedUrl);
+            if (cleanUrl && sub.fileType && sub.fileType.startsWith("image/")) {
+              wrap.innerHTML = `<img src="${escapeHtml(cleanUrl)}" alt="หลักฐานงาน" style="max-width:100%; max-height:220px; border-radius:8px; border:1px solid var(--border);" />`;
+            } else if (cleanUrl) {
+              wrap.innerHTML = `<a href="${escapeHtml(cleanUrl)}" download="${escapeHtml(sub.fileName)}" class="btn btn-secondary btn-sm">⬇ ดาวน์โหลดไฟล์แนบ</a>`;
+            } else {
+              wrap.innerHTML = "";
+            }
+          });
         }
       }
       if (sub.note) {
@@ -1234,6 +1495,7 @@
     document.getElementById("ttabGradebook").classList.toggle("hidden", uiState.teacherTab !== "gradebook");
     document.getElementById("ttabSubmissions").classList.toggle("hidden", uiState.teacherTab !== "submissions");
     document.getElementById("ttabCurriculum").classList.toggle("hidden", uiState.teacherTab !== "curriculum");
+    document.getElementById("ttabStudents").classList.toggle("hidden", uiState.teacherTab !== "students");
     document.getElementById("ttabSync").classList.toggle("hidden", uiState.teacherTab !== "sync");
 
     updatePendingBadge();
@@ -1241,6 +1503,7 @@
     if (uiState.teacherTab === "gradebook") renderGradebook();
     else if (uiState.teacherTab === "submissions") renderSubmissionsInbox();
     else if (uiState.teacherTab === "curriculum") renderCurriculumEditor();
+    else if (uiState.teacherTab === "students") renderStudentRosterManager();
     else if (uiState.teacherTab === "sync") renderSyncTab();
   }
 
@@ -1248,6 +1511,8 @@
     const gbGrade = document.getElementById("gbGrade");
     const curGrade = document.getElementById("curGrade");
     const subGrade = document.getElementById("subFilterGrade");
+    const addStuGrade = document.getElementById("addStuGrade");
+    const stuListGrade = document.getElementById("stuListGrade");
 
     const lowerOpts = ["ม.1", "ม.2", "ม.3"].map((g) => `<option value="${g}">${g} (ม.ต้น)</option>`).join("");
     const upperOpts = ["ม.4", "ม.5", "ม.6"].map((g) => `<option value="${g}">${g} (ม.ปลาย)</option>`).join("");
@@ -1256,14 +1521,20 @@
     gbGrade.innerHTML = groupedGradeHtml;
     curGrade.innerHTML = groupedGradeHtml;
     subGrade.innerHTML = `<option value="all">ทุกชั้น (ม.1–ม.6)</option>` + groupedGradeHtml;
+    if (addStuGrade) addStuGrade.innerHTML = groupedGradeHtml;
+    if (stuListGrade) stuListGrade.innerHTML = groupedGradeHtml;
 
     document.getElementById("subFilterSubject").innerHTML = buildAllSubjectsSelectHtml();
 
     gbGrade.value = uiState.gbGrade;
     curGrade.value = uiState.curGrade;
+    if (addStuGrade) addStuGrade.value = uiState.stuListGrade;
+    if (stuListGrade) stuListGrade.value = uiState.stuListGrade;
     updateRoomOptions();
     updateGradebookSubjectOptions();
     updateCurriculumSubjectOptions();
+    updateAddStudentRoomOptions();
+    updateStuListRoomOptions();
   }
 
   function updateGradebookSubjectOptions() {
@@ -1542,8 +1813,9 @@
                   ? `<div>📎 ไฟล์แนบ: <strong>${escapeHtml(sub.fileName)}</strong> ${
                       safeFileUrl
                         ? `<a href="${escapeHtml(safeFileUrl)}" download="${escapeHtml(sub.fileName)}" class="btn btn-secondary btn-sm" style="margin-left:6px;">⬇ ดาวน์โหลดไฟล์</a>`
-                        : ""
-                    }</div>`
+                        : `<button type="button" class="btn btn-secondary btn-sm" style="margin-left:6px;" data-load-sub-file="${escapeHtml(sub.key)}">👁 ดู / โหลดไฟล์แนบ</button>`
+                    }</div>
+                    <div id="inboxFilePreview_${escapeHtml(sub.key)}"></div>`
                   : ""
               }
               ${
@@ -1564,8 +1836,32 @@
       })
       .join("");
 
+    container.querySelectorAll("[data-load-sub-file]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const key = btn.getAttribute("data-load-sub-file");
+        const sub = store.submissions[key];
+        const previewBox = document.getElementById(`inboxFilePreview_${key}`);
+        if (!sub || !previewBox) return;
+        btn.disabled = true;
+        btn.textContent = "⏳ กำลังโหลด...";
+        const dataUrl = await loadSubmissionFileData(key);
+        const cleanUrl = sanitizeUploadDataUrl(dataUrl);
+        if (cleanUrl && sub.fileType?.startsWith("image/")) {
+          previewBox.innerHTML = `<img src="${escapeHtml(cleanUrl)}" alt="งานนักเรียน" style="max-width:300px; max-height:220px; border-radius:8px; margin-top:6px; border:1px solid var(--border);" /><div style="margin-top:4px;"><a href="${escapeHtml(cleanUrl)}" download="${escapeHtml(sub.fileName)}" class="btn btn-secondary btn-sm">⬇ ดาวน์โหลดไฟล์</a></div>`;
+          btn.remove();
+        } else if (cleanUrl) {
+          previewBox.innerHTML = `<a href="${escapeHtml(cleanUrl)}" download="${escapeHtml(sub.fileName)}" class="btn btn-secondary btn-sm" style="margin-top:6px;">⬇ ดาวน์โหลดไฟล์ (${escapeHtml(sub.fileName)})</a>`;
+          btn.remove();
+        } else {
+          btn.disabled = false;
+          btn.textContent = "👁 ดู / โหลดไฟล์แนบ";
+          showToast("⚠️ ไม่พบข้อมูลไฟล์แนบในเซิร์ฟเวอร์");
+        }
+      });
+    });
+
     container.querySelectorAll("[data-grade-sub]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const key = btn.getAttribute("data-grade-sub");
         const sub = store.submissions[key];
         if (!sub) return;
@@ -1590,8 +1886,20 @@
 
         markScoreDirty(sub.studentId, sub.subject);
         markSubmissionDirty(key);
-        saveStore();
-        showToast("✅ บันทึกคะแนนเรียบร้อยแล้ว");
+        saveStore(true);
+
+        if (isSupabaseConfigured()) {
+          btn.disabled = true;
+          btn.textContent = "⏳ กำลังบันทึก...";
+          const ok = await pushToCloud(true);
+          if (ok) {
+            showToast("✅ บันทึกคะแนนและซิงก์ขึ้น Supabase เรียบร้อยแล้ว");
+          } else {
+            showToast("⚠️ บันทึกในเครื่องแล้ว แต่ซิงก์ Supabase ไม่สำเร็จ กรุณากดบันทึกอีกครั้ง");
+          }
+        } else {
+          showToast("✅ บันทึกคะแนนเรียบร้อยแล้ว");
+        }
         renderSubmissionsInbox();
       });
     });
@@ -1660,6 +1968,143 @@
         markCurriculumDirty(grade, subj);
         saveStore();
         showToast(`✅ บันทึกบทเรียนช่องที่ ${idx + 1} (${grade}) แล้ว`);
+      });
+    });
+  }
+
+  // ==================== STUDENT ROSTER MANAGEMENT (ม.ต้น / ม.ปลาย แยกห้อง) ====================
+  function updateAddStudentRoomOptions() {
+    const gradeEl = document.getElementById("addStuGrade");
+    const roomEl = document.getElementById("addStuRoom");
+    const noEl = document.getElementById("addStuNo");
+    const prefixEl = document.getElementById("addStuPrefix");
+    if (!gradeEl || !roomEl) return;
+
+    const grade = gradeEl.value || "ม.1";
+    const rooms = ROOMS.filter((r) => r.grade === grade);
+    const prev = roomEl.value;
+    roomEl.innerHTML = rooms
+      .map((r) => `<option value="${escapeHtml(r.room)}">${escapeHtml(r.room)} (${r.count} คน)</option>`)
+      .join("");
+    if (rooms.some((r) => r.room === prev)) roomEl.value = prev;
+
+    const selectedRoom = roomEl.value;
+    const roomStudents = STUDENTS.filter((s) => s.room === selectedRoom);
+    const maxNo = roomStudents.reduce((m, s) => Math.max(m, Number(s.no) || 0), 0);
+    if (noEl) noEl.value = maxNo + 1;
+
+    if (prefixEl) {
+      const level = getLevelForGrade(grade);
+      if (level === "ม.ต้น" && (prefixEl.value === "นาย" || prefixEl.value === "นางสาว")) {
+        prefixEl.value = "เด็กชาย";
+      } else if (level === "ม.ปลาย" && (prefixEl.value === "เด็กชาย" || prefixEl.value === "เด็กหญิง")) {
+        prefixEl.value = "นาย";
+      }
+    }
+  }
+
+  function updateStuListRoomOptions() {
+    const gradeEl = document.getElementById("stuListGrade");
+    const roomEl = document.getElementById("stuListRoom");
+    if (!gradeEl || !roomEl) return;
+    const grade = gradeEl.value || uiState.stuListGrade;
+    const rooms = ROOMS.filter((r) => r.grade === grade);
+    roomEl.innerHTML = rooms
+      .map((r) => `<option value="${escapeHtml(r.room)}">${escapeHtml(r.room)} (${r.count} คน)</option>`)
+      .join("");
+    if (!rooms.some((r) => r.room === uiState.stuListRoom)) {
+      uiState.stuListRoom = rooms[0]?.room || "";
+    }
+    roomEl.value = uiState.stuListRoom;
+  }
+
+  function renderStudentRosterManager() {
+    const room = uiState.stuListRoom;
+    const search = (uiState.stuListSearch || "").trim().toLowerCase();
+    const roomInfo = roomByName.get(room);
+
+    let list = STUDENTS.filter((s) => s.room === room).sort((a, b) => (Number(a.no) || 0) - (Number(b.no) || 0));
+    if (search) {
+      list = STUDENTS.filter(
+        (s) =>
+          s.id.toLowerCase().includes(search) ||
+          `${s.prefix}${s.firstName} ${s.lastName}`.toLowerCase().includes(search) ||
+          s.room.toLowerCase().includes(search)
+      ).sort((a, b) => (a.room === b.room ? (Number(a.no) || 0) - (Number(b.no) || 0) : a.room.localeCompare(b.room)));
+    }
+
+    const customInRoom = list.filter((s) => s.isCustom).length;
+    document.getElementById("stuListMeta").innerHTML = search
+      ? `<div>🔎 ผลการค้นหา "<strong>${escapeHtml(search)}</strong>" พบ <strong>${list.length}</strong> คน (จากทั้งหมด ${STUDENTS.length} คน)</div>`
+      : `<div><strong>${escapeHtml(roomInfo?.classLabel || room)}</strong> • ครูประจำชั้น: ${escapeHtml(roomInfo?.teachers || "-")}</div>
+         <div>จำนวนในห้อง: <strong>${list.length} คน</strong> (เพิ่มใหม่ ${customInRoom} คน)</div>`;
+
+    const tbody = document.getElementById("stuListTbody");
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding:20px; color:var(--text-muted);">ไม่พบรายชื่อนักเรียนในเงื่อนไขนี้</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = list
+      .map(
+        (stu) => `
+        <tr>
+          <td class="text-center"><strong>${stu.no}</strong></td>
+          <td><code>${escapeHtml(stu.id)}</code></td>
+          <td><strong>${escapeHtml(stu.prefix)}${escapeHtml(stu.firstName)} ${escapeHtml(stu.lastName)}</strong></td>
+          <td class="text-center"><span class="badge badge-neutral">${escapeHtml(stu.room)}</span></td>
+          <td class="text-center">
+            ${
+              stu.isCustom
+                ? `<span class="badge badge-info">➕ เพิ่มใหม่</span>`
+                : `<span class="badge badge-neutral">ฐานข้อมูลหลัก</span>`
+            }
+          </td>
+          <td class="text-center">
+            <div style="display:flex; justify-content:center; gap:6px;">
+              <button type="button" class="btn btn-secondary btn-sm" data-roster-preview="${escapeHtml(stu.id)}">👁 ดูคะแนน</button>
+              ${
+                stu.isCustom
+                  ? `<button type="button" class="btn btn-danger btn-sm" data-delete-custom-stu="${escapeHtml(stu.id)}">🗑 ลบ</button>`
+                  : ""
+              }
+            </div>
+          </td>
+        </tr>
+      `
+      )
+      .join("");
+
+    tbody.querySelectorAll("[data-roster-preview]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sid = btn.getAttribute("data-roster-preview");
+        const stu = studentById.get(sid);
+        if (!stu) return;
+        uiState.currentStudentId = sid;
+        const gradeSubjs = getSubjectsForGrade(stu.grade);
+        if (gradeSubjs[0]) uiState.currentSubject = gradeSubjs[0].id;
+        setMode("student");
+      });
+    });
+
+    tbody.querySelectorAll("[data-delete-custom-stu]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.getAttribute("data-delete-custom-stu");
+        store.customStudents = (store.customStudents || []).filter((cs) => cs.id !== sid);
+        pendingSync.customStudents.delete(sid);
+        rebuildStudentRoster();
+        updateRoomOptions();
+        updateAddStudentRoomOptions();
+        updateStuListRoomOptions();
+        saveStore(true);
+        if (isSupabaseConfigured()) {
+          sbRequest(`custom_students?id=eq.${encodeURIComponent(sid)}`, {
+            method: "DELETE",
+            prefer: "return=minimal"
+          }).catch(() => {});
+        }
+        renderStudentRosterManager();
+        showToast(`🗑 ลบรายชื่อนักเรียนรหัส ${sid} ออกแล้ว`);
       });
     });
   }
@@ -1911,6 +2356,17 @@ CREATE TABLE IF NOT EXISTS public.teacher_config (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS public.custom_students (
+  id TEXT PRIMARY KEY,
+  no INTEGER NOT NULL,
+  prefix TEXT NOT NULL DEFAULT '',
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  room TEXT NOT NULL,
+  grade TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 INSERT INTO public.teacher_config (id, pin_hash)
 VALUES ('default', '${DEFAULT_PIN_HASH}')
 ON CONFLICT (id) DO NOTHING;
@@ -1920,6 +2376,7 @@ ALTER TABLE public.school_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.curriculum_overrides ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_pins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.teacher_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.custom_students ENABLE ROW LEVEL SECURITY;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.school_scores TO anon, authenticated;
@@ -1927,6 +2384,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.school_submissions TO anon, authe
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.curriculum_overrides TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.student_pins TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.teacher_config TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.custom_students TO anon, authenticated;
 
 DROP POLICY IF EXISTS "allow_anon_all_scores" ON public.school_scores;
 CREATE POLICY "allow_anon_all_scores" ON public.school_scores FOR ALL TO anon USING (true) WITH CHECK (true);
@@ -1941,7 +2399,10 @@ DROP POLICY IF EXISTS "allow_anon_all_student_pins" ON public.student_pins;
 CREATE POLICY "allow_anon_all_student_pins" ON public.student_pins FOR ALL TO anon USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "allow_anon_all_teacher_config" ON public.teacher_config;
-CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL TO anon USING (true) WITH CHECK (true);`;
+CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL TO anon USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "allow_anon_all_custom_students" ON public.custom_students;
+CREATE POLICY "allow_anon_all_custom_students" ON public.custom_students FOR ALL TO anon USING (true) WITH CHECK (true);`;
   }
 
   // ==================== EVENT BINDINGS ====================
@@ -2056,8 +2517,8 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
         preview.textContent = "";
         return;
       }
-      if (file.size > 1.5 * 1024 * 1024) {
-        showToast("⚠️ ไฟล์มีขนาดเกิน 1.5 MB กรุณาย่อไฟล์หรืออัปโหลดผ่าน Google Drive แล้ววางลิงก์แทน");
+      if (file.size > MAX_UPLOAD_BYTES) {
+        showToast("⚠️ ไฟล์มีขนาดเกิน 5 MB กรุณาย่อขนาดไฟล์หรืออัปโหลดผ่าน Google Drive แล้ววางลิงก์แทน");
         e.target.value = "";
         uiState.pendingUploadFile = null;
         preview.textContent = "";
@@ -2070,12 +2531,13 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
           type: file.type,
           dataUrl: reader.result
         };
-        preview.textContent = `เลือกไฟล์แล้ว: ${file.name} (${Math.round(file.size / 1024)} KB)`;
+        const sizeLabel = file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${Math.round(file.size / 1024)} KB`;
+        preview.textContent = `เลือกไฟล์แล้ว: ${file.name} (${sizeLabel})`;
       };
       reader.readAsDataURL(file);
     });
 
-    document.getElementById("chapterSubmitForm").addEventListener("submit", (e) => {
+    document.getElementById("chapterSubmitForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!uiState.modalContext) return;
       if (!isSubmissionOpen()) {
@@ -2089,10 +2551,14 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
       const key = getSubmissionKey(studentId, subject, slotIndex);
       const prevSub = store.submissions[key];
 
-      if (!link && !fileObj && !prevSub?.fileDataUrl && !note) {
+      if (!link && !fileObj && !prevSub?.fileDataUrl && !prevSub?.hasRemoteFile && !note) {
         showToast("⚠️ กรุณาวางลิงก์งาน หรือแนบไฟล์อย่างน้อย 1 อย่าง");
         return;
       }
+
+      const rec = ensureStudentRecord(studentId, subject);
+      const existingScore = rec.values[slotIndex];
+      const keepGraded = typeof existingScore === "number" && !Number.isNaN(existingScore);
 
       store.submissions[key] = {
         key,
@@ -2103,22 +2569,39 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
         fileName: fileObj ? fileObj.name : prevSub?.fileName || "",
         fileType: fileObj ? fileObj.type : prevSub?.fileType || "",
         fileDataUrl: fileObj ? fileObj.dataUrl : prevSub?.fileDataUrl || "",
+        hasRemoteFile: fileObj ? false : Boolean(prevSub?.hasRemoteFile),
         note,
         submittedAt: new Date().toISOString(),
-        status: "pending",
-        scoreGiven: null,
-        teacherNote: ""
+        status: keepGraded ? "graded" : "pending",
+        scoreGiven: keepGraded ? existingScore : null,
+        teacherNote: prevSub?.teacherNote || ""
       };
 
-      const rec = ensureStudentRecord(studentId, subject);
-      if (rec.values[slotIndex] === null) {
+      if (!keepGraded) {
         rec.statuses[slotIndex] = "submitted";
         markScoreDirty(studentId, subject);
       }
 
       markSubmissionDirty(key);
-      saveStore();
-      showToast("✅ ส่งงานออนไลน์เรียบร้อยแล้ว!");
+      saveStore(true);
+
+      const submitBtn = document.getElementById("btnSubmitChapter");
+      if (isSupabaseConfigured()) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "⏳ กำลังส่งงาน...";
+        const ok = await pushToCloud(true);
+        submitBtn.disabled = false;
+        submitBtn.textContent = "📨 ส่งงานออนไลน์";
+        if (ok) {
+          showToast("✅ ส่งงานออนไลน์และบันทึกเข้าฐานข้อมูลเรียบร้อยแล้ว!");
+        } else {
+          showToast("⚠️ ส่งงานไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วกดส่งอีกครั้ง");
+          return;
+        }
+      } else {
+        showToast("✅ ส่งงานออนไลน์เรียบร้อยแล้ว!");
+      }
+
       closeChapterModal();
       renderStudentView();
     });
@@ -2265,6 +2748,69 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
       }
     });
 
+    // Student Roster Management (#ttabStudents)
+    document.getElementById("addStuGrade").addEventListener("change", updateAddStudentRoomOptions);
+    document.getElementById("addStuRoom").addEventListener("change", () => {
+      const room = document.getElementById("addStuRoom").value;
+      const roomStudents = STUDENTS.filter((s) => s.room === room);
+      const maxNo = roomStudents.reduce((m, s) => Math.max(m, Number(s.no) || 0), 0);
+      document.getElementById("addStuNo").value = maxNo + 1;
+    });
+    document.getElementById("addStudentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const grade = document.getElementById("addStuGrade").value;
+      const room = document.getElementById("addStuRoom").value;
+      const no = parseInt(document.getElementById("addStuNo").value, 10);
+      const id = document.getElementById("addStuId").value.trim();
+      const prefix = document.getElementById("addStuPrefix").value.trim();
+      const firstName = document.getElementById("addStuFirstName").value.trim();
+      const lastName = document.getElementById("addStuLastName").value.trim();
+
+      if (!id || !firstName || !lastName || !no || no < 1) {
+        showToast("⚠️ กรุณากรอกเลขประจำตัว เลขที่ ชื่อ และนามสกุลให้ครบถ้วน");
+        return;
+      }
+      if (studentById.has(id)) {
+        const dup = studentById.get(id);
+        showToast(`⚠️ เลขประจำตัว "${id}" มีอยู่แล้ว (${dup.prefix}${dup.firstName} ${dup.lastName} ชั้น ${dup.room})`);
+        return;
+      }
+
+      if (!Array.isArray(store.customStudents)) store.customStudents = [];
+      store.customStudents.push({ id, no, prefix, firstName, lastName, room, grade });
+      markCustomStudentDirty(id);
+      rebuildStudentRoster();
+      updateRoomOptions();
+      updateAddStudentRoomOptions();
+      uiState.stuListGrade = grade;
+      uiState.stuListRoom = room;
+      document.getElementById("stuListGrade").value = grade;
+      updateStuListRoomOptions();
+
+      document.getElementById("addStuId").value = "";
+      document.getElementById("addStuFirstName").value = "";
+      document.getElementById("addStuLastName").value = "";
+
+      saveStore(true);
+      if (isSupabaseConfigured()) await pushToCloud(true);
+      renderStudentRosterManager();
+      showToast(`✅ เพิ่มนักเรียน ${prefix}${firstName} ${lastName} (${room} เลขที่ ${no}) เรียบร้อยแล้ว`);
+    });
+
+    document.getElementById("stuListGrade").addEventListener("change", (e) => {
+      uiState.stuListGrade = e.target.value;
+      updateStuListRoomOptions();
+      renderStudentRosterManager();
+    });
+    document.getElementById("stuListRoom").addEventListener("change", (e) => {
+      uiState.stuListRoom = e.target.value;
+      renderStudentRosterManager();
+    });
+    document.getElementById("stuListSearch").addEventListener("input", (e) => {
+      uiState.stuListSearch = e.target.value;
+      renderStudentRosterManager();
+    });
+
     // Backup & Sync
     document.getElementById("btnExportJson").addEventListener("click", () => {
       downloadBlob(JSON.stringify(store, null, 2), `backup_scores_${new Date().toISOString().slice(0, 10)}.json`, "application/json");
@@ -2283,10 +2829,13 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
             ...createDefaultStore(),
             ...cleanParsed,
             studentPinHashes: parsed.studentPinHashes || {},
+            customStudents: Array.isArray(parsed.customStudents) ? parsed.customStudents : [],
             scores: parsed.scores || {},
             submissions: parsed.submissions || {},
             curriculumOverrides: parsed.curriculumOverrides || {}
           };
+          rebuildStudentRoster();
+          populateGradeAndRoomSelectors();
           markFullSyncDirty();
           saveStore();
           showToast("✅ นำเข้าข้อมูลสำรองสำเร็จ");
@@ -2392,6 +2941,7 @@ CREATE POLICY "allow_anon_all_teacher_config" ON public.teacher_config FOR ALL T
       saveStore(true);
     }
 
+    rebuildStudentRoster();
     populateGradeAndRoomSelectors();
     bindEvents();
 

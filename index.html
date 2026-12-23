@@ -215,7 +215,7 @@
         <div class="card" style="margin-bottom:18px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
           <div>
             <h2 style="margin:0; font-size:19px;">👩‍🏫 ระบบจัดการคะแนนและตรวจงานออนไลน์ (ม.1–ม.6)</h2>
-            <div style="font-size:12.5px; color:var(--text-muted);">ข้อมูลนักเรียนทั้งหมด 858 คน จาก 30 ห้องเรียน • บันทึกอัตโนมัติทุกการแก้ไข</div>
+            <div id="teacherStuCountSummary" style="font-size:12.5px; color:var(--text-muted);">ข้อมูลนักเรียนทั้งหมด 858 คน จาก 30 ห้องเรียน • บันทึกอัตโนมัติทุกการแก้ไข</div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" id="btnLoadDemoData" type="button">✨ เติมคะแนนตัวอย่าง (ทดสอบ)</button>
@@ -227,6 +227,7 @@
           <button class="teacher-tab active" data-ttab="gradebook" type="button">📝 กรอกคะแนน &amp; เช็กงานขาดรายห้อง</button>
           <button class="teacher-tab" data-ttab="submissions" type="button">📥 ตรวจงานที่นักเรียนส่ง <span class="badge badge-warning" id="pendingSubCountBadge">0</span></button>
           <button class="teacher-tab" data-ttab="curriculum" type="button">📚 จัดการบทเรียน &amp; ลิงก์ส่งงาน</button>
+          <button class="teacher-tab" data-ttab="students" type="button">👥 จัดการรายชื่อนักเรียน</button>
           <button class="teacher-tab" data-ttab="sync" type="button">🗄️ ส่งออก Excel / ฐานข้อมูล Supabase</button>
         </div>
 
@@ -332,7 +333,94 @@
           <div id="curriculumEditorList" style="display:flex; flex-direction:column; gap:14px;"></div>
         </div>
 
-        <!-- Tab 4: Sync & Backup -->
+        <!-- Tab 4: Student Roster Management (เพิ่มรายชื่อนักเรียน แยกชั้น/ห้อง/เลขที่/เลขประจำตัว) -->
+        <div class="card hidden" id="ttabStudents">
+          <div class="info-block" style="background:#f8fafc; margin-bottom:16px;">
+            <h3 style="margin:0 0 10px; font-size:16px;">➕ เพิ่มรายชื่อนักเรียนใหม่ (แยกชั้น แยกห้อง มีเลขที่และเลขประจำตัว)</h3>
+            <form id="addStudentForm">
+              <div class="grid-2" style="gap:10px; margin-bottom:10px;">
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>ระดับชั้น</label>
+                  <select class="select" id="addStuGrade" required></select>
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>ห้องเรียน</label>
+                  <select class="select" id="addStuRoom" required></select>
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>เลขที่</label>
+                  <input type="number" min="1" max="99" class="input" id="addStuNo" placeholder="เช่น 39" required />
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>เลขประจำตัวนักเรียน (ใช้เข้าสู่ระบบ)</label>
+                  <input type="text" class="input" id="addStuId" placeholder="เช่น 13501" inputmode="numeric" required />
+                </div>
+              </div>
+              <div class="grid-2" style="gap:10px; margin-bottom:12px;">
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>คำนำหน้า</label>
+                  <select class="select" id="addStuPrefix">
+                    <option value="เด็กชาย">เด็กชาย</option>
+                    <option value="เด็กหญิง">เด็กหญิง</option>
+                    <option value="นาย">นาย</option>
+                    <option value="นางสาว">นางสาว</option>
+                  </select>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label>ชื่อจริง</label>
+                    <input type="text" class="input" id="addStuFirstName" placeholder="กรอกชื่อจริง" required />
+                  </div>
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label>นามสกุล</label>
+                    <input type="text" class="input" id="addStuLastName" placeholder="กรอกนามสกุล" required />
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+                <span style="font-size:12px; color:var(--text-muted);">
+                  💡 นักเรียนที่เพิ่มใหม่จะเข้าดูคะแนน/ส่งงานได้ทันทีด้วย <strong>เลขประจำตัว</strong> และรหัสผ่านเริ่มต้นของโรงเรียน
+                </span>
+                <button class="btn btn-primary btn-sm" type="submit">➕ เพิ่มรายชื่อนักเรียน</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="filters-bar">
+            <div class="filter-group">
+              <label>ดูรายชื่อระดับชั้น</label>
+              <select class="select" id="stuListGrade"></select>
+            </div>
+            <div class="filter-group">
+              <label>ห้องเรียน</label>
+              <select class="select" id="stuListRoom"></select>
+            </div>
+            <div class="filter-group" style="flex:1; min-width:190px;">
+              <label>ค้นหารายชื่อ / เลขประจำตัว</label>
+              <input type="text" class="input" id="stuListSearch" placeholder="พิมพ์เลขประจำตัว หรือ ชื่อ-สกุล..." />
+            </div>
+          </div>
+
+          <div class="info-block" id="stuListMeta" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="text-center" style="width:70px;">เลขที่</th>
+                  <th style="width:130px;">เลขประจำตัว</th>
+                  <th>ชื่อ - นามสกุล</th>
+                  <th class="text-center" style="width:110px;">ชั้น / ห้อง</th>
+                  <th class="text-center" style="width:120px;">ที่มาข้อมูล</th>
+                  <th class="text-center" style="width:160px;">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody id="stuListTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 5: Sync & Backup -->
         <div class="card hidden" id="ttabSync">
           <div class="grid-2">
             <div class="info-block">
@@ -464,8 +552,8 @@
             <input type="url" class="input" id="subLinkInput" placeholder="https://..." />
           </div>
           <div class="form-field">
-            <label>หรือแนบไฟล์รูปภาพ / เอกสาร (ไม่เกิน 1.5 MB)</label>
-            <input type="file" class="input" id="subFileInput" accept="image/*,.pdf,.doc,.docx" />
+            <label>หรือแนบไฟล์รูปภาพ / เอกสาร (ไม่เกิน 5 MB)</label>
+            <input type="file" class="input" id="subFileInput" accept="image/*,.pdf,.doc,.docx,.ppt,.pptx" />
             <div id="subFilePreview" style="margin-top:6px; font-size:12px; color:var(--text-muted);"></div>
           </div>
           <div class="form-field">
